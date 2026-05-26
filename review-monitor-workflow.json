@@ -1,0 +1,131 @@
+{
+  "name": "Review Monitor + AI Auto-Response",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "hours", "hoursInterval": 1 }]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [240, 80]
+    },
+    {
+      "parameters": {
+        "url": "https://mybusiness.googleapis.com/v4/accounts/YOUR_ACCOUNT_ID/locations/YOUR_LOCATION_ID/reviews",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.googleOAuth2Api.accessToken }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fetch-google-reviews",
+      "name": "Fetch New Google Reviews",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [460, 80],
+      "notes": "Replace YOUR_ACCOUNT_ID and YOUR_LOCATION_ID. Enable Google Business Profile API in Google Cloud Console."
+    },
+    {
+      "parameters": {
+        "jsCode": "const reviews = $input.first().json.reviews || [];\nconst oneHourAgo = Date.now() - (60 * 60 * 1000);\n\nconst newReviews = reviews.filter(r => {\n  const reviewTime = new Date(r.updateTime).getTime();\n  return reviewTime > oneHourAgo && !r.reviewReply;\n});\n\nreturn newReviews.map(r => ({\n  json: {\n    review_id: r.reviewId,\n    reviewer_name: r.reviewer?.displayName || 'Anonymous',\n    rating: r.starRating,\n    rating_number: { ONE:1, TWO:2, THREE:3, FOUR:4, FIVE:5 }[r.starRating] || 3,\n    comment: r.comment || '',\n    time: r.updateTime,\n    platform: 'Google'\n  }\n}));"
+      },
+      "id": "filter-new-reviews",
+      "name": "Filter Unanswered Reviews",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 80]
+    },
+    {
+      "parameters": {
+        "model": "claude-opus-4-5",
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "You are a professional, warm customer service representative. Write a genuine, personalised response to this Google review.\n\nReviewer: {{ $json.reviewer_name }}\nStar Rating: {{ $json.rating_number }}/5\nReview: {{ $json.comment }}\n\nRules:\n- Keep response under 150 words\n- Be warm and specific to their review\n- Thank them by first name if provided\n- For 4-5 stars: express genuine gratitude, mention a specific detail from their review\n- For 1-3 stars: apologise sincerely, acknowledge the issue, invite them to contact you directly\n- Never sound robotic or templated\n- Sign off as 'The Team'\n\nRespond with ONLY the review reply text, nothing else."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ai-generate-response",
+      "name": "AI Generate Review Reply",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1,
+      "position": [900, 80],
+      "credentials": {
+        "anthropicApi": {
+          "name": "Anthropic API"
+        }
+      },
+      "notes": "Uses Claude to generate personalised replies. Add Anthropic API credentials in n8n."
+    },
+    {
+      "parameters": {
+        "url": "https://mybusiness.googleapis.com/v4/accounts/YOUR_ACCOUNT_ID/locations/YOUR_LOCATION_ID/reviews/{{ $json.review_id }}/reply",
+        "method": "PUT",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $credentials.googleOAuth2Api.accessToken }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "comment", "value": "={{ $json.text }}" }
+          ]
+        }
+      },
+      "id": "post-reply-google",
+      "name": "Post Reply to Google",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1120, 80],
+      "notes": "Posts the AI-generated reply back to Google Business Profile."
+    },
+    {
+      "parameters": {
+        "channel": "#reviews",
+        "text": "🤖 AUTO-RESPONDED to {{ $json.rating_number }}-star Google review\n\n*Reviewer:* {{ $json.reviewer_name }}\n*Their review:* _{{ $json.comment }}_\n\n*Our AI reply:* {{ $json.text }}\n\n_Review this reply and edit in Google Business if needed._"
+      },
+      "id": "slack-notify-reply",
+      "name": "Slack - Notify Team of Auto-Reply",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [1340, 80],
+      "credentials": {
+        "slackApi": {
+          "name": "Slack API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every Hour": {
+      "main": [[{ "node": "Fetch New Google Reviews", "type": "main", "index": 0 }]]
+    },
+    "Fetch New Google Reviews": {
+      "main": [[{ "node": "Filter Unanswered Reviews", "type": "main", "index": 0 }]]
+    },
+    "Filter Unanswered Reviews": {
+      "main": [[{ "node": "AI Generate Review Reply", "type": "main", "index": 0 }]]
+    },
+    "AI Generate Review Reply": {
+      "main": [[{ "node": "Post Reply to Google", "type": "main", "index": 0 }]]
+    },
+    "Post Reply to Google": {
+      "main": [[{ "node": "Slack - Notify Team of Auto-Reply", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,327 @@
+{
+  "name": "Review Engine - Full GHL-Style System",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "review-trigger",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger (CRM/POS)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 80],
+      "notes": "Receives POST from your CRM/booking system when a job is completed.\nExpected payload: { \"customer_name\": \"John\", \"phone\": \"+1234567890\", \"email\": \"john@email.com\", \"business_name\": \"Your Business\", \"job_type\": \"Service Type\" }"
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "hours"
+      },
+      "id": "wait-delay",
+      "name": "Wait 2 Hours After Job",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [460, 80],
+      "notes": "GHL-style delay. Adjust to 1hr, 24hr, etc. based on your business needs."
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst reviewToken = Buffer.from(JSON.stringify({\n  customer_name: data.customer_name,\n  phone: data.phone,\n  email: data.email,\n  business_name: data.business_name,\n  timestamp: Date.now()\n})).toString('base64url');\n\nconst reviewUrl = `https://YOUR-DOMAIN.com/review?token=${reviewToken}`;\n\nreturn [{\n  json: {\n    ...data,\n    review_url: reviewUrl,\n    review_token: reviewToken\n  }\n}];"
+      },
+      "id": "generate-review-link",
+      "name": "Generate Unique Review Link",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 80],
+      "notes": "Creates a unique tokenised URL for each customer. Replace YOUR-DOMAIN.com with where you host the rating landing page."
+    },
+    {
+      "parameters": {
+        "fromPhoneNumber": "+1YOUR_TWILIO_NUMBER",
+        "toPhoneNumber": "={{ $json.phone }}",
+        "message": "Hi {{ $json.customer_name }}! Thank you for choosing {{ $json.business_name }}. We'd love your feedback — it only takes 10 seconds! ⭐ {{ $json.review_url }}\n\nReply STOP to unsubscribe."
+      },
+      "id": "send-sms",
+      "name": "Send SMS (Twilio)",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [900, 0],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio API"
+        }
+      },
+      "notes": "Configure Twilio credentials in n8n. Replace +1YOUR_TWILIO_NUMBER with your Twilio number."
+    },
+    {
+      "parameters": {
+        "fromEmail": "reviews@YOUR-DOMAIN.com",
+        "fromName": "={{ $json.business_name }}",
+        "toEmail": "={{ $json.email }}",
+        "subject": "How did we do, {{ $json.customer_name }}? ⭐",
+        "emailFormat": "html",
+        "html": "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{font-family:Georgia,serif;background:#f9f7f4;margin:0;padding:0}.container{max-width:520px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08)}.header{background:#1a1a2e;padding:40px 32px;text-align:center}.header h1{color:#fff;font-size:22px;margin:0;letter-spacing:-0.5px}.header p{color:#a0a0c0;font-size:14px;margin:8px 0 0}.body{padding:32px}.greeting{font-size:18px;color:#1a1a2e;font-weight:600;margin:0 0 12px}.message{font-size:15px;color:#555;line-height:1.7;margin:0 0 28px}.cta-btn{display:block;text-align:center;background:#f5a623;color:#1a1a2e;font-weight:700;font-size:16px;padding:16px 32px;border-radius:12px;text-decoration:none;letter-spacing:-0.3px}.stars{text-align:center;font-size:28px;margin:0 0 20px}.footer{padding:20px 32px;border-top:1px solid #f0ede8;text-align:center;font-size:12px;color:#999}</style></head><body><div class='container'><div class='header'><h1>{{ $json.business_name }}</h1><p>We value your feedback</p></div><div class='body'><div class='stars'>⭐⭐⭐⭐⭐</div><p class='greeting'>Hi {{ $json.customer_name }}!</p><p class='message'>Thank you for choosing us. Your experience matters to us — could you spare 30 seconds to share how we did? Your feedback helps us improve and helps others find great service.</p><a href='{{ $json.review_url }}' class='cta-btn'>Leave Your Review →</a></div><div class='footer'>You're receiving this because you recently used our services. <a href='#'>Unsubscribe</a></div></div></body></html>"
+      },
+      "id": "send-email",
+      "name": "Send Email (SendGrid/SMTP)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [900, 160],
+      "credentials": {
+        "smtp": {
+          "name": "SMTP"
+        }
+      },
+      "notes": "Works with SendGrid, Mailgun, or any SMTP. Configure credentials in n8n settings."
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "review-response",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "review-rating-webhook",
+      "name": "Receive Customer Rating",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 380],
+      "notes": "Triggered when customer submits their rating on the landing page.\nPayload: { \"rating\": 5, \"customer_name\": \"John\", \"email\": \"john@email.com\", \"phone\": \"+1234\", \"token\": \"...\" }"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.rating }}",
+              "operation": "largerEqual",
+              "value2": 4
+            }
+          ]
+        }
+      },
+      "id": "sentiment-gate",
+      "name": "Sentiment Gate (4-5 vs 1-3)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 380],
+      "notes": "THE CORE GHL FUNNEL FEATURE. Happy customers (4-5 stars) go to Google/Facebook. Unhappy (1-3) go to private internal form."
+    },
+    {
+      "parameters": {
+        "jsCode": "const rating = $input.first().json.rating;\nconst name = $input.first().json.customer_name;\n\nconst googleUrl = 'https://search.google.com/local/writereview?placeid=YOUR_GOOGLE_PLACE_ID';\nconst facebookUrl = 'https://www.facebook.com/YOUR_PAGE_ID/reviews';\n\nreturn [{\n  json: {\n    ...$input.first().json,\n    google_review_url: googleUrl,\n    facebook_review_url: facebookUrl,\n    platform_message: `Great! Please take 30 seconds to share your experience on Google or Facebook.`\n  }\n}];"
+      },
+      "id": "happy-path-prep",
+      "name": "Prepare Public Review Links",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 280],
+      "notes": "Replace YOUR_GOOGLE_PLACE_ID with your Google Place ID (find at https://developers.google.com/maps/documentation/javascript/place-id). Replace YOUR_PAGE_ID with your Facebook page ID."
+    },
+    {
+      "parameters": {
+        "fromPhoneNumber": "+1YOUR_TWILIO_NUMBER",
+        "toPhoneNumber": "={{ $json.phone }}",
+        "message": "🎉 Thank you {{ $json.customer_name }}! We're thrilled you had a great experience. Could you share it on Google? It means the world to us:\n{{ $json.google_review_url }}\n\nOr Facebook: {{ $json.facebook_review_url }}"
+      },
+      "id": "happy-sms",
+      "name": "SMS - Send to Google/Facebook",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [900, 220],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "reviews@YOUR-DOMAIN.com",
+        "fromName": "The Team",
+        "toEmail": "={{ $json.email }}",
+        "subject": "🌟 Thank you! Would you share your experience?",
+        "emailFormat": "html",
+        "html": "<!DOCTYPE html><html><head><style>body{font-family:Georgia,serif;background:#f9f7f4;margin:0}.container{max-width:520px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.08)}.header{background:#0f4c35;padding:40px 32px;text-align:center;color:#fff}.body{padding:32px}.btn{display:inline-block;padding:14px 28px;border-radius:10px;font-weight:700;font-size:15px;text-decoration:none;margin:8px}.google-btn{background:#4285F4;color:#fff}.fb-btn{background:#1877F2;color:#fff}.btns{text-align:center;margin:24px 0}</style></head><body><div class='container'><div class='header'><h1>⭐ Thank You!</h1><p style='opacity:.8'>Your 5-star rating means everything to us</p></div><div class='body'><p>Hi {{ $json.customer_name }},</p><p>We're so happy to hear you had a great experience! Reviews from customers like you help others discover us. Could you share your experience publicly?</p><div class='btns'><a href='{{ $json.google_review_url }}' class='btn google-btn'>Review on Google</a><a href='{{ $json.facebook_review_url }}' class='btn fb-btn'>Review on Facebook</a></div><p style='color:#999;font-size:13px;text-align:center'>Takes less than 30 seconds!</p></div></div></body></html>"
+      },
+      "id": "happy-email",
+      "name": "Email - Send to Google/Facebook",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [900, 340],
+      "credentials": {
+        "smtp": {
+          "name": "SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    ...$input.first().json,\n    complaint_id: `COMPLAINT-${Date.now()}`,\n    priority: $input.first().json.rating === 1 ? 'HIGH' : 'MEDIUM',\n    internal_feedback_url: `https://YOUR-DOMAIN.com/feedback?token=${$input.first().json.token}&complaint=true`\n  }\n}];"
+      },
+      "id": "unhappy-path-prep",
+      "name": "Prepare Internal Complaint",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 480],
+      "notes": "Creates a complaint ID and determines priority. 1-star = HIGH priority, 2-3 stars = MEDIUM."
+    },
+    {
+      "parameters": {
+        "fromPhoneNumber": "+1YOUR_TWILIO_NUMBER",
+        "toPhoneNumber": "={{ $json.phone }}",
+        "message": "Hi {{ $json.customer_name }}, we're so sorry to hear your experience wasn't perfect. We take this seriously — could you share more details so we can make it right?\n{{ $json.internal_feedback_url }}\n\nOur team will follow up within 24 hours."
+      },
+      "id": "unhappy-sms",
+      "name": "SMS - Redirect to Internal Form",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [900, 440],
+      "credentials": {
+        "twilioApi": {
+          "name": "Twilio API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "support@YOUR-DOMAIN.com",
+        "fromName": "Customer Care",
+        "toEmail": "={{ $json.email }}",
+        "subject": "We want to make this right, {{ $json.customer_name }}",
+        "emailFormat": "html",
+        "html": "<!DOCTYPE html><html><head><style>body{font-family:Georgia,serif;background:#f9f7f4;margin:0}.container{max-width:520px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.08)}.header{background:#c0392b;padding:40px 32px;text-align:center;color:#fff}.body{padding:32px}.cta{display:block;text-align:center;background:#c0392b;color:#fff;padding:14px 28px;border-radius:10px;font-weight:700;text-decoration:none;margin:24px 0}</style></head><body><div class='container'><div class='header'><h1>We're Sorry</h1><p style='opacity:.8'>Your experience matters to us</p></div><div class='body'><p>Hi {{ $json.customer_name }},</p><p>We're truly sorry your experience didn't meet your expectations. We take every piece of feedback seriously and want to understand what went wrong.</p><p>Please share the details — our team will personally follow up within 24 hours to make things right.</p><a href='{{ $json.internal_feedback_url }}' class='cta'>Share Your Feedback →</a></div></div></body></html>"
+      },
+      "id": "unhappy-email",
+      "name": "Email - Redirect to Internal Form",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [900, 560],
+      "credentials": {
+        "smtp": {
+          "name": "SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#reviews",
+        "text": "🌟 NEW {{ $json.rating }}-STAR REVIEW!\n\n*Customer:* {{ $json.customer_name }}\n*Rating:* {{ '⭐'.repeat($json.rating) }}\n*Sent to:* Google & Facebook review pages\n*Time:* {{ new Date().toLocaleString() }}\n\n_Follow up if they post — thank them!_"
+      },
+      "id": "slack-happy",
+      "name": "Slack Alert - New Positive Review",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [1120, 280],
+      "credentials": {
+        "slackApi": {
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#complaints-urgent",
+        "text": "🚨 UNHAPPY CUSTOMER — NEEDS FOLLOW UP!\n\n*Customer:* {{ $json.customer_name }}\n*Rating:* {{ $json.rating }} ⭐\n*Email:* {{ $json.email }}\n*Phone:* {{ $json.phone }}\n*Priority:* {{ $json.priority }}\n*Complaint ID:* {{ $json.complaint_id }}\n*Time:* {{ new Date().toLocaleString() }}\n\n@here — Please follow up within 24 hours!"
+      },
+      "id": "slack-unhappy",
+      "name": "Slack Alert - Complaint (Urgent)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2,
+      "position": [1120, 480],
+      "credentials": {
+        "slackApi": {
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Reviews",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ new Date().toISOString() }}",
+            "Customer Name": "={{ $json.customer_name }}",
+            "Email": "={{ $json.email }}",
+            "Phone": "={{ $json.phone }}",
+            "Rating": "={{ $json.rating }}",
+            "Type": "={{ $json.rating >= 4 ? 'Positive' : 'Complaint' }}",
+            "Priority": "={{ $json.priority || 'N/A' }}",
+            "Complaint ID": "={{ $json.complaint_id || 'N/A' }}"
+          }
+        }
+      },
+      "id": "log-to-sheets",
+      "name": "Log to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1340, 380],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets"
+        }
+      },
+      "notes": "Replace YOUR_GOOGLE_SHEET_ID with your sheet ID from the URL."
+    }
+  ],
+  "connections": {
+    "Webhook Trigger (CRM/POS)": {
+      "main": [[{ "node": "Wait 2 Hours After Job", "type": "main", "index": 0 }]]
+    },
+    "Wait 2 Hours After Job": {
+      "main": [[{ "node": "Generate Unique Review Link", "type": "main", "index": 0 }]]
+    },
+    "Generate Unique Review Link": {
+      "main": [[
+        { "node": "Send SMS (Twilio)", "type": "main", "index": 0 },
+        { "node": "Send Email (SendGrid/SMTP)", "type": "main", "index": 0 }
+      ]]
+    },
+    "Receive Customer Rating": {
+      "main": [[{ "node": "Sentiment Gate (4-5 vs 1-3)", "type": "main", "index": 0 }]]
+    },
+    "Sentiment Gate (4-5 vs 1-3)": {
+      "main": [
+        [{ "node": "Prepare Public Review Links", "type": "main", "index": 0 }],
+        [{ "node": "Prepare Internal Complaint", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Public Review Links": {
+      "main": [[
+        { "node": "SMS - Send to Google/Facebook", "type": "main", "index": 0 },
+        { "node": "Email - Send to Google/Facebook", "type": "main", "index": 0 }
+      ]]
+    },
+    "Prepare Internal Complaint": {
+      "main": [[
+        { "node": "SMS - Redirect to Internal Form", "type": "main", "index": 0 },
+        { "node": "Email - Redirect to Internal Form", "type": "main", "index": 0 }
+      ]]
+    },
+    "SMS - Send to Google/Facebook": {
+      "main": [[{ "node": "Slack Alert - New Positive Review", "type": "main", "index": 0 }]]
+    },
+    "SMS - Redirect to Internal Form": {
+      "main": [[{ "node": "Slack Alert - Complaint (Urgent)", "type": "main", "index": 0 }]]
+    },
+    "Slack Alert - New Positive Review": {
+      "main": [[{ "node": "Log to Google Sheets", "type": "main", "index": 0 }]]
+    },
+    "Slack Alert - Complaint (Urgent)": {
+      "main": [[{ "node": "Log to Google Sheets", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "description": "Full GHL-style Review Engine. Replace all YOUR_* placeholders before activating. See README for setup instructions."
+  }
+}
